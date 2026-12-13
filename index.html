@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>太空垃圾追蹤 — 低地球軌道</title>
+<style>
+:root{--bg:#0a101d;--panel:#121c2e;--panel2:#1a2942;--ink:#e8f0fb;--mut:#9db4d0;--acc:#5cc8ff;--acc2:#ffd166;--ok:#7ee08a;--bad:#ff6b6b;--line:#2a3d5c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;line-height:1.55}
+header,main,footer{max-width:1080px;margin:auto;padding:16px}
+h1{margin:.2em 0;font-size:clamp(1.5rem,5vw,2.3rem)}h2{font-size:1.1rem;margin:.2em 0 .6em;color:var(--acc)}
+.sub{color:var(--mut)}.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:860px){.grid{grid-template-columns:1.45fr 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;background:#060b16;border-radius:10px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:.98rem;cursor:pointer;min-height:44px}
+button:active,button.on{background:var(--acc);color:#06263a;font-weight:700}
+button.danger{border-color:var(--bad);color:var(--bad)}button.danger.on{background:var(--bad);color:#2b0606}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+label{display:block;margin:10px 0 4px;color:var(--mut)}input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border-radius:10px;padding:8px}.stat b{display:block;font-size:1.15rem}
+ul{margin:.3em 0;padding-left:1.2em}.warn{color:var(--bad);font-weight:700}.ok{color:var(--ok)}
+.log{max-height:170px;overflow:auto;font-size:.9rem;color:var(--mut)}
+footer{color:var(--mut);font-size:.88rem;border-top:1px solid var(--line)}
+.legend span{margin-right:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>🛰️ 太空垃圾追蹤</h1>
+<p class="sub">低地球軌道（LEO）擠滿了失效衛星、火箭殘骸與碎片，以約 7.5 km/s 狂奔——一顆螺絲釘的動能就足以擊穿衛星。這裡用<b>簡化的 2D 軌道力學</b>（圓軌道、投影到平面）模擬交會風險與凱斯勒症候群連鎖碰撞。</p>
+<div class="card">
+<div class="row"><span>碎片數量：</span>
+<button class="count" data-v="80">80</button><button class="count on" data-v="180">180</button>
+<button class="count" data-v="320">320</button>
+<span>時間加速：</span>
+<button class="warp" data-v="60">60×</button><button class="warp on" data-v="240">240×</button>
+<button class="warp" data-v="900">900×</button>
+<button id="pauseBtn">⏸ 暫停</button></div>
+<label for="threshold">交會警戒距離：<b id="thrVal">25</b> km（兩物體平面距離小於此值即記錄一次交會）</label>
+<input type="range" id="threshold" min="5" max="80" step="1" value="25">
+</div>
+</header>
+<main class="grid">
+<section class="card">
+<h2>🌍 地球與 LEO 軌道（高度 300–2,000 km，顯示半徑經壓縮）</h2>
+<canvas id="sky" width="720" height="620" aria-label="地球與太空垃圾軌道示意"></canvas>
+<p class="legend"><span>· 碎片</span><span>🛰️ 你的衛星</span><span><span class="warn">●</span> 交會警戒中</span><span>💥 碰撞閃光</span></p>
+<div class="stats">
+<div class="stat">模擬時間<b id="clock">0 分</b></div>
+<div class="stat">追蹤物體<b id="stCount">0</b></div>
+<div class="stat">累計交會<b id="stConj">0</b></div>
+<div class="stat">最近距離<b id="stClosest">—</b></div>
+<div class="stat">碰撞次數<b id="stColl">0</b></div>
+<div class="stat">連鎖碎片<b id="stFrag">0</b></div>
+</div>
+<h2 style="margin-top:14px">📊 碎片高度分布</h2>
+<canvas id="hist" width="720" height="220" aria-label="碎片依高度分布長條圖"></canvas>
+<p class="sub">真實世界中碎片集中在約 800–1,000 km 與 1,400 km 附近的軌道殼層；本模擬的殼層分布為示意。</p>
+</section>
+<section>
+<div class="card">
+<h2>🛰️ 你的衛星</h2>
+<label for="satAlt">新衛星軌道高度：<b id="satAltVal">550</b> km</label>
+<input type="range" id="satAlt" min="350" max="1800" step="10" value="550">
+<div class="row"><button id="addSat">＋ 發射衛星</button>
+<button id="dodgeUp">⬆ 閃避：升軌 +25 km</button>
+<button id="dodgeDown">⬇ 閃避：降軌 −25 km</button></div>
+<div id="satInfo" class="sub">尚未發射衛星。發射後這裡會顯示最近的碎片距離與燃料。</div>
+<p class="sub">閃避機動要燒燃料（每次 8%）。真實衛星每年要做數次到數十次避碰機動，燃料用完就只能聽天由命。</p>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>💥 凱斯勒症候群（連鎖碰撞）</h2>
+<p class="sub">1978 年唐納·凱斯勒指出：碎片密度夠高時，一次碰撞產生的碎片會引發更多碰撞，形成自我加速的連鎖反應，某些軌道可能數十年無法使用。</p>
+<div class="row"><button id="kesslerBtn" class="danger">☠️ 啟動連鎖碰撞模式</button>
+<button id="cleanupBtn">🧹 主動清除低軌碎片（&lt;500 km 拖曳再入）</button>
+<button id="resetBtn">↺ 重置</button></div>
+<div id="kesslerInfo" class="sub">連鎖模式關閉：交會只記錄、不碰撞。開啟後，極近交會（&lt;6 km）可能真的撞上並噴出新碎片。</div>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>⚠️ 目前交會警戒</h2>
+<ul id="alerts"><li>（無）</li></ul>
+<h2>📜 事件紀錄</h2>
+<div class="log" id="log"></div>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>💡 軌道力學小知識</h2>
+<ul>
+<li>高度越高，軌道週期越長、速度越慢（克卜勒第三定律）：550 km 約 95 分鐘一圈、7.6 km/s。</li>
+<li>逆行或交叉軌道的相對速度可達 10–15 km/s，遠超子彈。</li>
+<li>400 km 以下碎片會被大氣拖曳、幾年內再入燒毀；1,000 km 以上可留存數百年。</li>
+</ul>
+</div>
+</section>
+</main>
+<footer>免責聲明：本頁為教育用途的簡化 2D 模擬——圓軌道、平面投影、壓縮的顯示尺度，交會距離與碰撞機率皆為示意近似，並非真實太空交通管制資料，也不用於任何實際避碰決策。物體數量遠少於真實 LEO（可追蹤物體逾 3 萬個、更小碎片逾百萬）。全部在本機執行。</footer>
+<script>
+"use strict";
+var MU=398600.4418, RE=6371; /* km^3/s^2, km */
+var SHELLS=[450,550,700,850,1000,1250,1450,1700];
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);
+ t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function orbitalPeriodMin(altKm){var a=RE+altKm;return 2*Math.PI*Math.sqrt(a*a*a/MU)/60;}
+function orbitalVelocityKms(altKm){return Math.sqrt(MU/(RE+altKm));}
+function angularSpeed(altKm){return 2*Math.PI/(orbitalPeriodMin(altKm)*60);} /* rad/s */
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+var state;
+function freshState(){
+ return {playing:true,warp:240,thresholdKm:25,time:0,objects:[],satellites:[],
+  conjunctions:0,collisions:0,fragments:0,closestKm:Infinity,kessler:false,
+  generation:0,log:[],alerts:[],flashes:[],nextId:1,seed:20261214,removed:0,activePairs:{}};
+}
+state=freshState();
+function log(msg){state.log.unshift("["+fmtTime(state.time)+"] "+msg);state.log=state.log.slice(0,40);renderLog();}
+function fmtTime(s){if(s<3600)return Math.floor(s/60)+" 分";
+ if(s<86400)return (s/3600).toFixed(1)+" 小時";return (s/86400).toFixed(2)+" 天";}
+function makeObject(alt,angle,rng,kind){
+ return {id:state.nextId++,kind:kind||"debris",altKm:alt,angle:angle,
+  flatten:0.45+rng()*0.55,dir:rng()<0.12?-1:1,size:1+rng()*2.2,fuel:100,gen:state.generation};
+}
+function generateDebris(n,seed){
+ var rng=mulberry32(seed===undefined?state.seed:seed);
+ state.objects=state.objects.filter(function(o){return o.kind==="satellite";});
+ for(var i=0;i<n;i++){
+  var shell=SHELLS[Math.floor(Math.pow(rng(),1.3)*SHELLS.length)];
+  var alt=clamp(shell+(rng()-0.5)*90,300,2000);
+  state.objects.push(makeObject(alt,rng()*Math.PI*2,rng,"debris"));
+ }
+ return state.objects.length;
+}
+function positionOf(o){ /* planar km coordinates, simplified projection */
+ var r=RE+o.altKm;
+ return {x:r*Math.cos(o.angle),y:r*Math.sin(o.angle)*o.flatten};
+}
+function distKm(a,b){var pa=positionOf(a),pb=positionOf(b);
+ return Math.hypot(pa.x-pb.x,pa.y-pb.y);}
+function findConjunctions(threshold){
+ var thr=threshold===undefined?state.thresholdKm:threshold,out=[],objs=state.objects;
+ for(var i=0;i<objs.length;i++)for(var j=i+1;j<objs.length;j++){
+  /* cheap altitude pre-filter: projected distance >= radial gap roughly */
+  if(Math.abs(objs[i].altKm-objs[j].altKm)>thr+400)continue;
+  var d=distKm(objs[i],objs[j]);
+  if(d<thr)out.push({a:objs[i],b:objs[j],distKm:d});
+ }
+ out.sort(function(p,q){return p.distKm-q.distKm;});
+ return out;
+}
+function addSatellite(altKm){
+ var rng=mulberry32(state.seed+state.nextId*7919);
+ var sat=makeObject(clamp(+altKm||550,300,2000),rng()*Math.PI*2,rng,"satellite");
+ sat.flatten=0.92;sat.dir=1;sat.name="衛星-"+sat.id;
+ state.objects.push(sat);state.satellites.push(sat);
+ log("🛰️ "+sat.name+" 入軌：高度 "+Math.round(sat.altKm)+" km，週期 "+
+  orbitalPeriodMin(sat.altKm).toFixed(0)+" 分，速度 "+orbitalVelocityKms(sat.altKm).toFixed(2)+" km/s");
+ render();return sat;
+}
+function nearestToSatellite(sat){
+ var best=null,bd=Infinity;
+ state.objects.forEach(function(o){if(o===sat)return;var d=distKm(sat,o);
+  if(d<bd){bd=d;best=o;}});
+ return {object:best,distKm:bd};
+}
+function dodge(sat,deltaKm){
+ if(!sat||sat.fuel<8)return false;
+ sat.fuel-=8;sat.altKm=clamp(sat.altKm+(deltaKm||25),300,2000);
+ log("🔥 "+sat.name+" 閃避機動至 "+Math.round(sat.altKm)+" km（燃料剩 "+sat.fuel+"%）");
+ render();return true;
+}
+function collide(a,b){
+ state.collisions++;state.generation++;
+ var rng=mulberry32(state.seed+state.collisions*104729+state.nextId);
+ var n=10+Math.floor(rng()*10),made=0;
+ var baseAlt=(a.altKm+b.altKm)/2,baseAngle=(a.angle+b.angle)/2;
+ state.flashes.push({x:positionOf(a).x,y:positionOf(a).y,at:state.time});
+ [a,b].forEach(function(o){
+  var idx=state.objects.indexOf(o);if(idx>=0)state.objects.splice(idx,1);
+  var si=state.satellites.indexOf(o);if(si>=0)state.satellites.splice(si,1);});
+ for(var i=0;i<n;i++){
+  var frag=makeObject(clamp(baseAlt+(rng()-0.5)*160,300,2100),
+   baseAngle+(rng()-0.5)*0.06,rng,"debris");
+  frag.gen=state.generation;state.objects.push(frag);made++;}
+ state.fragments+=made;
+ log("💥 碰撞！兩個物體解體，噴出 "+made+" 塊新碎片（第 "+state.generation+" 代連鎖）");
+ return made;
+}
+function triggerKessler(on){
+ state.kessler=on===undefined?!state.kessler:!!on;
+ log(state.kessler?"☠️ 連鎖碰撞模式開啟：極近交會可能真的撞上":"連鎖碰撞模式關閉");
+ render();return state.kessler;
+}
+function cleanupLow(){
+ var before=state.objects.length;
+ state.objects=state.objects.filter(function(o){
+  return o.kind==="satellite"||o.altKm>=500;});
+ var removed=before-state.objects.length;state.removed+=removed;
+ log("🧹 大氣拖曳清除 "+removed+" 個低軌碎片（再入大氣層燒毀）");
+ render();return removed;
+}
+function altitudeHistogram(binKm){
+ var bin=binKm||200,bins={};
+ state.objects.forEach(function(o){if(o.kind!=="debris")return;
+  var k=Math.floor(o.altKm/bin)*bin;bins[k]=(bins[k]||0)+1;});
+ return bins;
+}
+function step(dt){ /* dt simulated seconds */
+ if(!(dt>0))return state.time;
+ /* sub-step so fast objects don't tunnel through conjunctions */
+ var steps=Math.max(1,Math.ceil(dt/20)),h=dt/steps;
+ for(var s=0;s<steps;s++){
+  state.time+=h;
+  state.objects.forEach(function(o){o.angle+=o.dir*angularSpeed(o.altKm)*h;});
+  var conj=findConjunctions();
+  state.alerts=conj.slice(0,6);
+  if(conj.length){
+   var seenNow={};
+   conj.forEach(function(c){var k=c.a.id+"-"+c.b.id;seenNow[k]=1;
+    if(!state.activePairs[k])state.conjunctions++;});
+   state.activePairs=seenNow;
+   if(conj[0].distKm<state.closestKm)state.closestKm=conj[0].distKm;
+   if(state.kessler){
+    var lethal=conj.filter(function(c){return c.distKm<6;});
+    if(lethal.length&&state.objects.length<900){
+     var c=lethal[0];
+     if(state.objects.indexOf(c.a)>=0&&state.objects.indexOf(c.b)>=0)collide(c.a,c.b);
+    }
+   }
+  }else state.activePairs={};
+ }
+ state.flashes=state.flashes.filter(function(f){return state.time-f.at<600;});
+ render();return state.time;
+}
+function advance(dtReal){if(!state.playing)return state.time;return step(dtReal*state.warp);}
+function setThreshold(km){state.thresholdKm=clamp(+km||25,1,200);render();return state.thresholdKm;}
+function reset(n){
+ var warp=state.warp,thr=state.thresholdKm;
+ state=freshState();state.warp=warp;state.thresholdKm=thr;
+ if(window.__app)window.__app.state=state;
+ generateDebris(n||180);
+ log("↺ 重置：追蹤 "+state.objects.length+" 個碎片（簡化 2D 模型）");
+ render();
+}
+/* ---- rendering (canvas null-guarded) ---- */
+function ctx(id){try{var c=document.getElementById(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function displayRadius(altKm){return 95+Math.pow((altKm-300)/1700,0.72)*195;}
+function drawSky(){
+ var g=ctx("sky");if(!g)return;var W=720,H=620,cx=W/2,cy=H/2;
+ g.clearRect(0,0,W,H);
+ for(var i=0;i<90;i++){var sx=(i*137.5)%W,sy=(i*89.3)%H;
+  g.fillStyle="rgba(255,255,255,.5)";g.fillRect(sx,sy,1.6,1.6);}
+ SHELLS.forEach(function(alt){g.strokeStyle="rgba(92,200,255,.14)";g.beginPath();
+  g.ellipse(cx,cy,displayRadius(alt),displayRadius(alt)*0.82,0,0,Math.PI*2);g.stroke();});
+ var grad=g.createRadialGradient(cx-25,cy-25,10,cx,cy,88);
+ grad.addColorStop(0,"#7ec8ff");grad.addColorStop(0.6,"#2b6cb0");grad.addColorStop(1,"#173a63");
+ g.fillStyle=grad;g.beginPath();g.arc(cx,cy,86,0,Math.PI*2);g.fill();
+ g.font="30px sans-serif";g.textAlign="center";g.fillText("🌍",cx,cy+11);
+ var alertIds={};
+ state.alerts.forEach(function(c){alertIds[c.a.id]=1;alertIds[c.b.id]=1;});
+ state.objects.forEach(function(o){
+  var r=displayRadius(o.altKm);
+  var x=cx+r*Math.cos(o.angle),y=cy+r*Math.sin(o.angle)*(0.55+0.45*o.flatten);
+  if(o.kind==="satellite"){g.font="19px sans-serif";g.fillText("🛰️",x,y+6);}
+  else{g.fillStyle=alertIds[o.id]?"#ff6b6b":(o.gen>0?"#ffd166":"#cfe3f7");
+   g.beginPath();g.arc(x,y,o.size,0,Math.PI*2);g.fill();}});
+ state.flashes.forEach(function(f){
+  var r=displayRadius(Math.hypot(f.x,f.y)-RE),a=Math.atan2(f.y,f.x);
+  g.font="26px sans-serif";
+  g.fillText("💥",cx+r*Math.cos(a),cy+r*Math.sin(a)*0.85);});
+ g.textAlign="left";
+}
+function drawHist(){
+ var g=ctx("hist");if(!g)return;var W=720,H=220;
+ g.clearRect(0,0,W,H);
+ var bins=altitudeHistogram(200),keys=[];
+ for(var k=200;k<=2000;k+=200)keys.push(k);
+ var max=Math.max(1,Math.max.apply(null,keys.map(function(k){return bins[k]||0;})));
+ var bw=(W-70)/keys.length;
+ g.font="12px sans-serif";
+ keys.forEach(function(k,i){
+  var v=bins[k]||0,h=(H-55)*v/max,x=45+i*bw;
+  g.fillStyle="#5cc8ff";g.fillRect(x+3,H-35-h,bw-6,h);
+  g.fillStyle="#e8f0fb";g.textAlign="center";
+  if(v)g.fillText(v,x+bw/2,H-42-h);
+  g.fillStyle="#9db4d0";g.fillText(k+"",x+bw/2,H-16);});
+ g.textAlign="left";g.fillStyle="#9db4d0";g.fillText("高度 (km) →",45,16);
+}
+function el(id){return document.getElementById(id);}
+function renderLog(){var n=el("log");if(n)n.innerHTML=state.log.map(function(l){return "<div>"+l+"</div>";}).join("");}
+function render(){
+ if(!el("clock"))return;
+ el("clock").textContent=fmtTime(state.time);
+ el("stCount").textContent=state.objects.length;
+ el("stConj").textContent=state.conjunctions;
+ el("stClosest").textContent=isFinite(state.closestKm)?state.closestKm.toFixed(1)+" km":"—";
+ el("stColl").textContent=state.collisions;
+ el("stFrag").textContent=state.fragments;
+ el("thrVal").textContent=state.thresholdKm;
+ el("alerts").innerHTML=state.alerts.length?state.alerts.map(function(c){
+   return "<li class='"+(c.distKm<10?"warn":"")+"'>⚠️ 物體 #"+c.a.id+" ⇄ #"+c.b.id+
+    " 距離 "+c.distKm.toFixed(1)+" km（高度約 "+Math.round((c.a.altKm+c.b.altKm)/2)+" km）</li>";}).join("")
+  :"<li class='ok'>目前無交會警戒</li>";
+ var sat=state.satellites[state.satellites.length-1];
+ if(sat){var near=nearestToSatellite(sat);
+  el("satInfo").innerHTML=sat.name+"：高度 "+Math.round(sat.altKm)+" km｜週期 "+
+   orbitalPeriodMin(sat.altKm).toFixed(0)+" 分｜速度 "+orbitalVelocityKms(sat.altKm).toFixed(2)+
+   " km/s｜燃料 "+sat.fuel+"%<br>最近碎片距離：<b class='"+(near.distKm<state.thresholdKm?"warn":"ok")+"'>"+
+   (isFinite(near.distKm)?near.distKm.toFixed(1)+" km":"—")+"</b>"+
+   (near.distKm<state.thresholdKm?" ⚠️ 在警戒範圍內，考慮閃避機動！":"");}
+ else el("satInfo").textContent="尚未發射衛星。發射後這裡會顯示最近的碎片距離與燃料。";
+ el("kesslerBtn").classList.toggle("on",state.kessler);
+ el("kesslerBtn").textContent=state.kessler?"☠️ 連鎖碰撞模式運作中（點按關閉）":"☠️ 啟動連鎖碰撞模式";
+ el("kesslerInfo").textContent=state.kessler?
+  "連鎖模式開啟中：碰撞 "+state.collisions+" 次，產生 "+state.fragments+" 塊新碎片，物體總數 "+state.objects.length+"。碎片越多、交會越頻繁——這就是凱斯勒症候群。":
+  "連鎖模式關閉：交會只記錄、不碰撞。開啟後，極近交會（<6 km）可能真的撞上並噴出新碎片。";
+ drawSky();drawHist();renderLog();
+}
+/* ---- wiring ---- */
+document.querySelectorAll(".count").forEach(function(b){b.addEventListener("click",function(){
+ document.querySelectorAll(".count").forEach(function(x){x.classList.remove("on");});
+ b.classList.add("on");reset(+b.dataset.v);});});
+document.querySelectorAll(".warp").forEach(function(b){b.addEventListener("click",function(){
+ document.querySelectorAll(".warp").forEach(function(x){x.classList.remove("on");});
+ b.classList.add("on");state.warp=+b.dataset.v;});});
+el("pauseBtn").addEventListener("click",function(){state.playing=!state.playing;
+ el("pauseBtn").textContent=state.playing?"⏸ 暫停":"▶ 繼續";});
+el("threshold").addEventListener("input",function(e){setThreshold(+e.target.value);});
+el("satAlt").addEventListener("input",function(e){el("satAltVal").textContent=e.target.value;});
+el("addSat").addEventListener("click",function(){addSatellite(+el("satAlt").value);});
+el("dodgeUp").addEventListener("click",function(){
+ var s=state.satellites[state.satellites.length-1];if(s)dodge(s,25);});
+el("dodgeDown").addEventListener("click",function(){
+ var s=state.satellites[state.satellites.length-1];if(s)dodge(s,-25);});
+el("kesslerBtn").addEventListener("click",function(){triggerKessler();});
+el("cleanupBtn").addEventListener("click",cleanupLow);
+el("resetBtn").addEventListener("click",function(){reset(180);});
+generateDebris(180);
+log("🛰️ 開始追蹤 180 個 LEO 碎片（簡化 2D 圓軌道模型）");
+render();
+var last=0;
+function frame(ts){if(last&&state.playing)advance(Math.min(0.1,(ts-last)/1000));last=ts;
+ if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);}
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+window.__app={state:state,MU:MU,RE:RE,SHELLS:SHELLS,
+ orbitalPeriodMin:orbitalPeriodMin,orbitalVelocityKms:orbitalVelocityKms,angularSpeed:angularSpeed,
+ generateDebris:generateDebris,positionOf:positionOf,distKm:distKm,
+ findConjunctions:findConjunctions,addSatellite:addSatellite,nearestToSatellite:nearestToSatellite,
+ dodge:dodge,collide:collide,triggerKessler:triggerKessler,cleanupLow:cleanupLow,
+ altitudeHistogram:altitudeHistogram,step:step,advance:advance,setThreshold:setThreshold,
+ reset:reset,render:render,getState:function(){return state;}};
+</script>
+</body>
+</html>
